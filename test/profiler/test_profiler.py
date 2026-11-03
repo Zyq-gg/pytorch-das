@@ -169,7 +169,6 @@ class TestProfilerCUDA(TestCase):
             profiler_stats.function_events_build_tree_call_duration_us, 0
         )
 
-    @skipIfRocm(msg="https://github.com/pytorch/pytorch/issues/78457")
     def test_mem_leak(self):
         """Checks that there's no memory leak when using profiler with CUDA"""
         t = torch.rand(1, 1).cuda()
