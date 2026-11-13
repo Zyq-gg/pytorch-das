@@ -8,7 +8,7 @@
 ### 1. 运行本脚本前须安装 DTK，默认路径为 /opt/dtk。
 ### 2. 默认使用脚本所在仓库的当前 checkout；代码仓库地址和分支仅在需要自行拉取时配置。
 ### 3. 本脚本依赖编译镜像自带 GCC 工具链，无需额外激活。
-### 4. 三方库通过 git submodule 拉取，并使用 tools/third_party/apply_patches.sh 应用仓库补丁。
+### 4. Third-party sources use git submodules by default; --third-party-archive downloads ZIPs.
 ### 5. MAGMA 默认启用；如需跳过（编译参数 USE_MAGMA=0），请追加参数 --no-magma。
 
 set -Eeuo pipefail
@@ -23,14 +23,20 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 ###   RESOURCE_SERVER_URL=http://10.16.1.201:8000 bash scripts/build_hcu.sh
 ### 关闭 MAGMA（跳过下载，USE_MAGMA=0）：
 ###   bash scripts/build_hcu.sh --no-magma
+### Prepare third-party sources from ZIP archives:
+###   bash scripts/build_hcu.sh --third-party-archive
 ### manylinux 出包请在编译完成后单独执行：
 ###   bash scripts/build_hcu_manylinux.sh
 
 MAGMA_ENABLED=1
+THIRD_PARTY_ARCHIVE_ENABLED=0
 for arg in "$@"; do
     case "$arg" in
         --no-magma)
             MAGMA_ENABLED=0
+            ;;
+        --third-party-archive)
+            THIRD_PARTY_ARCHIVE_ENABLED=1
             ;;
         *)
             echo "ERROR: unknown argument: $arg" >&2
@@ -48,6 +54,8 @@ export PYTORCH_ROOT="${PYTORCH_ROOT:-${REPO_ROOT}}"
 export DTK_ROOT="${DTK_ROOT:-/opt/dtk}"
 export RESOURCE_SERVER_URL="${RESOURCE_SERVER_URL:-}"
 export MAGMA_URL="${MAGMA_URL:-}"
+export THIRD_PARTY_ARCHIVE_URL="${THIRD_PARTY_ARCHIVE_URL:-http://42.228.13.241:18000/thirdparty/pytorch/pytorch2.13/third_party_hcu_20261113.zip}" # codespell:ignore thirdparty
+export FBJNI_ARCHIVE_URL="${FBJNI_ARCHIVE_URL:-http://42.228.13.241:18000/thirdparty/pytorch/pytorch2.13/fbjni.zip}" # codespell:ignore thirdparty
 
 if [ ! -f "${DTK_ROOT}/env.sh" ]; then
     echo "ERROR: DTK is not installed at ${DTK_ROOT}" >&2
@@ -239,9 +247,9 @@ fi
 if [ -z "${MAGMA_URL}" ] && [ -n "${RESOURCE_SERVER_URL}" ]; then
     RESOURCE_SERVER_URL="${RESOURCE_SERVER_URL%/}"
     if [ "${DTK_RELEASE}" = "2604" ]; then
-        MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma-install.tar.gz"
+        MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma-install.tar.gz" # codespell:ignore thirdparty
     elif [ "${DTK_RELEASE}" = "2610" ]; then
-        MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma_v2.8.0-hip_DTK26.10/MAGMA-v2.8.0_hip.dtk26.10-16Oct2026.tar.gz"
+        MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma_v2.8.0-hip_DTK26.10/MAGMA-v2.8.0_hip.dtk26.10-16Oct2026.tar.gz" # codespell:ignore thirdparty
     fi
     export MAGMA_URL
 fi
@@ -308,24 +316,54 @@ fi
 ### 更新第三方库并应用仓库补丁
 echo ">>>>>>>>>>third party<<<<<<<<<<"
 cd "${WORK_SPACE}"
-git config --global --add safe.directory "${WORK_SPACE}"
-for attempt in 1 2 3; do
-    if git submodule update --init --recursive; then
-        break
-    fi
-    if [ "${attempt}" -eq 3 ]; then
-        echo "ERROR: git submodule update failed after 3 attempts" >&2
-        exit 1
-    fi
-    sleep 5
-done
-
-cd "${WORK_SPACE}"
 if [ ! -f tools/third_party/apply_patches.sh ]; then
     echo "ERROR: tools/third_party/apply_patches.sh does not exist" >&2
     exit 1
 fi
-bash tools/third_party/apply_patches.sh
+if [ "${THIRD_PARTY_ARCHIVE_ENABLED}" = "1" ]; then
+    command -v unzip >/dev/null 2>&1 || {
+        echo "ERROR: unzip is required for --third-party-archive" >&2
+        exit 1
+    }
+    archive_stage="$(mktemp -d "${WORK_SPACE}/.third-party-archive.XXXXXX")"
+    wget -O "${archive_stage}/third_party.zip" "${THIRD_PARTY_ARCHIVE_URL}"
+    wget -O "${archive_stage}/fbjni.zip" "${FBJNI_ARCHIVE_URL}"
+    mkdir -p "${archive_stage}/source" "${archive_stage}/source/android/libs"
+    unzip -q "${archive_stage}/third_party.zip" -d "${archive_stage}/source"
+    unzip -q "${archive_stage}/fbjni.zip" -d "${archive_stage}/source/android/libs"
+    if [ ! -d "${archive_stage}/source/third_party/kineto/libkineto" ] ||
+       [ ! -d "${archive_stage}/source/android/libs/fbjni" ]; then
+        echo "ERROR: archives must contain third_party/kineto/libkineto and fbjni" >&2
+        exit 1
+    fi
+    bash tools/third_party/apply_patches.sh --archive-root "${archive_stage}/source"
+
+    archive_backup="$(mktemp -d "${WORK_SPACE}/.third-party-before-archive.XXXXXX")"
+    mkdir -p "${archive_backup}/android/libs"
+    if [ -e third_party ]; then
+        mv third_party "${archive_backup}/third_party"
+    fi
+    if [ -e android/libs/fbjni ]; then
+        mv android/libs/fbjni "${archive_backup}/android/libs/fbjni"
+    fi
+    mv "${archive_stage}/source/third_party" third_party
+    mv "${archive_stage}/source/android/libs/fbjni" android/libs/fbjni
+    echo "Previous third_party and fbjni saved in ${archive_backup}"
+    rm -r "${archive_stage}"
+else
+    git config --global --add safe.directory "${WORK_SPACE}"
+    for attempt in 1 2 3; do
+        if git submodule update --init --recursive; then
+            break
+        fi
+        if [ "${attempt}" -eq 3 ]; then
+            echo "ERROR: git submodule update failed after 3 attempts" >&2
+            exit 1
+        fi
+        sleep 5
+    done
+    bash tools/third_party/apply_patches.sh
+fi
 
 ### 返回 PyTorch 目录下
 cd "${WORK_SPACE}"
