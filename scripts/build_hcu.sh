@@ -8,7 +8,7 @@
 ### 1. 运行本脚本前须安装 DTK，默认路径为 /opt/dtk。
 ### 2. 默认使用脚本所在仓库的当前 checkout；代码仓库地址和分支仅在需要自行拉取时配置。
 ### 3. 本脚本依赖编译镜像自带 GCC 工具链，无需额外激活。
-### 4. Third-party sources use git submodules by default; --third-party-archive downloads ZIPs.
+### 4. Third-party sources use git submodules by default; --third-party-archive loads ZIPs.
 ### 5. MAGMA 默认启用；如需跳过（编译参数 USE_MAGMA=0），请追加参数 --no-magma。
 
 set -Eeuo pipefail
@@ -24,7 +24,9 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 ### 关闭 MAGMA（跳过下载，USE_MAGMA=0）：
 ###   bash scripts/build_hcu.sh --no-magma
 ### Prepare third-party sources from ZIP archives:
-###   bash scripts/build_hcu.sh --third-party-archive
+###   THIRD_PARTY_ARCHIVE_SOURCE=/path/to/third_party.zip \
+###   FBJNI_ARCHIVE_SOURCE=/path/to/fbjni.zip bash scripts/build_hcu.sh --third-party-archive
+### Archive sources may also be HTTP(S) URLs.
 ### manylinux 出包请在编译完成后单独执行：
 ###   bash scripts/build_hcu_manylinux.sh
 
@@ -54,8 +56,15 @@ export PYTORCH_ROOT="${PYTORCH_ROOT:-${REPO_ROOT}}"
 export DTK_ROOT="${DTK_ROOT:-/opt/dtk}"
 export RESOURCE_SERVER_URL="${RESOURCE_SERVER_URL:-}"
 export MAGMA_URL="${MAGMA_URL:-}"
-export THIRD_PARTY_ARCHIVE_URL="${THIRD_PARTY_ARCHIVE_URL:-http://42.228.13.241:18000/thirdparty/pytorch/pytorch2.13/third_party_hcu_20261113.zip}" # codespell:ignore thirdparty
-export FBJNI_ARCHIVE_URL="${FBJNI_ARCHIVE_URL:-http://42.228.13.241:18000/thirdparty/pytorch/pytorch2.13/fbjni.zip}" # codespell:ignore thirdparty
+export THIRD_PARTY_ARCHIVE_SOURCE="${THIRD_PARTY_ARCHIVE_SOURCE:-}"
+export FBJNI_ARCHIVE_SOURCE="${FBJNI_ARCHIVE_SOURCE:-}"
+
+if [ "${THIRD_PARTY_ARCHIVE_ENABLED}" = "1" ] &&
+   { [ -z "${THIRD_PARTY_ARCHIVE_SOURCE}" ] || [ -z "${FBJNI_ARCHIVE_SOURCE}" ]; }; then
+    echo "ERROR: --third-party-archive requires THIRD_PARTY_ARCHIVE_SOURCE and FBJNI_ARCHIVE_SOURCE" >&2
+    echo "Set each to an existing ZIP file path or an HTTP(S) URL." >&2
+    exit 1
+fi
 
 if [ ! -f "${DTK_ROOT}/env.sh" ]; then
     echo "ERROR: DTK is not installed at ${DTK_ROOT}" >&2
@@ -325,9 +334,28 @@ if [ "${THIRD_PARTY_ARCHIVE_ENABLED}" = "1" ]; then
         echo "ERROR: unzip is required for --third-party-archive" >&2
         exit 1
     }
+    fetch_archive() {
+        local source="$1"
+        local destination="$2"
+        local variable_name="$3"
+        case "${source}" in
+            http://*|https://*)
+                echo "Downloading ${variable_name}: ${source}"
+                wget -O "${destination}" "${source}"
+                ;;
+            *)
+                if [ ! -f "${source}" ]; then
+                    echo "ERROR: ${variable_name} is not an existing file or an HTTP(S) URL: ${source}" >&2
+                    exit 1
+                fi
+                echo "Copying ${variable_name}: ${source}"
+                cp -- "${source}" "${destination}"
+                ;;
+        esac
+    }
     archive_stage="$(mktemp -d "${WORK_SPACE}/.third-party-archive.XXXXXX")"
-    wget -O "${archive_stage}/third_party.zip" "${THIRD_PARTY_ARCHIVE_URL}"
-    wget -O "${archive_stage}/fbjni.zip" "${FBJNI_ARCHIVE_URL}"
+    fetch_archive "${THIRD_PARTY_ARCHIVE_SOURCE}" "${archive_stage}/third_party.zip" THIRD_PARTY_ARCHIVE_SOURCE
+    fetch_archive "${FBJNI_ARCHIVE_SOURCE}" "${archive_stage}/fbjni.zip" FBJNI_ARCHIVE_SOURCE
     mkdir -p "${archive_stage}/source" "${archive_stage}/source/android/libs"
     unzip -q "${archive_stage}/third_party.zip" -d "${archive_stage}/source"
     unzip -q "${archive_stage}/fbjni.zip" -d "${archive_stage}/source/android/libs"
