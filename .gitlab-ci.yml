@@ -37,6 +37,8 @@ variables:
   BUILD_PIP_INDEX_URL: "${PIP_INDEX_URL}"
   DEVPI_URL: "${PYPI_URL}"
   DTK_PKG_URL: "${RESOURCE_SERVER_URL}/dtk-pkg/${DTK_PACKAGE_PATH}"
+  THIRD_PARTY_ARCHIVE_SOURCE: "${RESOURCE_SERVER_URL}/thirdparty/pytorch/pytorch2.13/third_party_zhuyq_init_1116.zip"
+  FBJNI_ARCHIVE_SOURCE: "${RESOURCE_SERVER_URL}/thirdparty/pytorch/pytorch2.13/fbjni.zip"
   TORCH_VERSION: "2.13.0"
   DTK_WHEEL_TAG: "dtk${DTK_VERSION}"
   AICC_INSTALLER_URL: "${RESOURCE_SERVER_URL}/ai_cc/Nightly/hcu_llvm_installer.sh"

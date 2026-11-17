@@ -6,39 +6,6 @@
   timeout: 2h
   before_script:
     - |
-      echo "========== Resetting submodule state =========="
-      git submodule deinit --force --all || true
-      GIT_ADMIN_DIR="$(git rev-parse --absolute-git-dir)"
-      if [[ "${GIT_ADMIN_DIR}" != "${CI_PROJECT_DIR}/.git" ]]; then
-        echo "ERROR: refusing to clean unexpected Git directory: ${GIT_ADMIN_DIR}" >&2
-        exit 1
-      fi
-      mapfile -t SUBMODULE_PATHS < <(
-        git config --file .gitmodules --get-regexp '^submodule\..*\.path$' |
-          cut -d ' ' -f 2-
-      )
-      for SUBMODULE_PATH in "${SUBMODULE_PATHS[@]}"; do
-        SUBMODULE_DIR="$(realpath -m -- "${CI_PROJECT_DIR}/${SUBMODULE_PATH}")"
-        if [[ "${SUBMODULE_DIR}" != "${CI_PROJECT_DIR}/"* ]]; then
-          echo "ERROR: refusing to clean unexpected submodule path: ${SUBMODULE_PATH}" >&2
-          exit 1
-        fi
-        rm -rf -- "${SUBMODULE_DIR}"
-      done
-      rm -rf -- "${GIT_ADMIN_DIR}/modules"
-      git clean -ffdx
-      git submodule sync --recursive
-      for attempt in 1 2 3; do
-        if git submodule update --init --recursive --force; then
-          break
-        fi
-        if [[ "${attempt}" -eq 3 ]]; then
-          echo "ERROR: git submodule update failed after 3 attempts" >&2
-          exit 1
-        fi
-        sleep 5
-      done
-    - |
       if [[ "${PYTHON_VERSION}" == "3.10" ]]; then
         python_lib="$(find /usr/local -maxdepth 3 -name "libpython${PYTHON_VERSION}.so.1.0" -print -quit 2>/dev/null)"
         test -n "${python_lib}"
@@ -73,7 +40,7 @@
       fi
       test -f "${DTK_ROOT}/env.sh"
   script:
-    - bash scripts/build_hcu.sh
+    - bash scripts/build_hcu.sh --third-party-archive
     - MANYLINUX_OUTPUT_DIR="${CI_PROJECT_DIR}/dist" bash scripts/build_hcu_manylinux.sh
     - |
       CIUPLOAD_REQUIREMENT="CIUpload"
