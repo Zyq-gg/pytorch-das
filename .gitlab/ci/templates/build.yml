@@ -1,0 +1,96 @@
+# HCU build template: prepare the merge result for merge requests, install DTK,
+# then use the repository-native HCU build and manylinux scripts.
+
+.build-template:
+  image: ${DOCKER_IMAGE}
+  timeout: 2h
+  before_script:
+    - |
+      echo "========== Resetting submodule state =========="
+      git submodule deinit --force --all || true
+      GIT_ADMIN_DIR="$(git rev-parse --absolute-git-dir)"
+      if [[ "${GIT_ADMIN_DIR}" != "${CI_PROJECT_DIR}/.git" ]]; then
+        echo "ERROR: refusing to clean unexpected Git directory: ${GIT_ADMIN_DIR}" >&2
+        exit 1
+      fi
+      mapfile -t SUBMODULE_PATHS < <(
+        git config --file .gitmodules --get-regexp '^submodule\..*\.path$' |
+          cut -d ' ' -f 2-
+      )
+      for SUBMODULE_PATH in "${SUBMODULE_PATHS[@]}"; do
+        SUBMODULE_DIR="$(realpath -m -- "${CI_PROJECT_DIR}/${SUBMODULE_PATH}")"
+        if [[ "${SUBMODULE_DIR}" != "${CI_PROJECT_DIR}/"* ]]; then
+          echo "ERROR: refusing to clean unexpected submodule path: ${SUBMODULE_PATH}" >&2
+          exit 1
+        fi
+        rm -rf -- "${SUBMODULE_DIR}"
+      done
+      rm -rf -- "${GIT_ADMIN_DIR}/modules"
+      git clean -ffdx
+      git submodule sync --recursive
+      for attempt in 1 2 3; do
+        if git submodule update --init --recursive --force; then
+          break
+        fi
+        if [[ "${attempt}" -eq 3 ]]; then
+          echo "ERROR: git submodule update failed after 3 attempts" >&2
+          exit 1
+        fi
+        sleep 5
+      done
+    - |
+      if [[ "${PYTHON_VERSION}" == "3.10" ]]; then
+        python_lib="$(find /usr/local -maxdepth 3 -name "libpython${PYTHON_VERSION}.so.1.0" -print -quit 2>/dev/null)"
+        test -n "${python_lib}"
+        dirname "${python_lib}" > /etc/ld.so.conf.d/python.conf
+        ldconfig
+      fi
+      gcc --version
+      g++ --version
+      python3 --version
+      PYPI_TRUSTED_HOST="${PYPI_URL#*://}"
+      export PIP_TRUSTED_HOST="${PYPI_TRUSTED_HOST%%[:/]*}"
+      if [ "${CI_PIPELINE_SOURCE}" = "merge_request_event" ]; then
+        test -n "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" || { echo "ERROR: merge request target branch is empty"; exit 1; }
+        git config user.email "ci@gitlab"
+        git config user.name "GitLab CI"
+        git fetch origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+        git merge "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --no-edit
+      fi
+      export DTK_ROOT="${DTK_ROOT:-/opt/dtk}"
+      if [ ! -f "${DTK_ROOT}/env.sh" ]; then
+        echo "========== Installing DTK =========="
+        DTK_STAGE_DIR="$(mktemp -d)"
+        wget --quiet --output-document="${DTK_STAGE_DIR}/dtk.tar.gz" -- "${DTK_PKG_URL}"
+        mkdir -p "${DTK_STAGE_DIR}/extract"
+        tar -xzf "${DTK_STAGE_DIR}/dtk.tar.gz" -C "${DTK_STAGE_DIR}/extract"
+        DTK_VERSION_FILE="$(find "${DTK_STAGE_DIR}/extract" -type f -path '*/.info/rocm_version' -print -quit)"
+        test -n "${DTK_VERSION_FILE}"
+        rm -rf -- "${DTK_ROOT}"
+        mkdir -p "${DTK_ROOT}"
+        cp -a "${DTK_VERSION_FILE%/.info/rocm_version}/." "${DTK_ROOT}/"
+        rm -rf -- "${DTK_STAGE_DIR}"
+      fi
+      test -f "${DTK_ROOT}/env.sh"
+  script:
+    - bash scripts/build_hcu.sh
+    - MANYLINUX_OUTPUT_DIR="${CI_PROJECT_DIR}/dist" bash scripts/build_hcu_manylinux.sh
+    - |
+      CIUPLOAD_REQUIREMENT="CIUpload"
+      if [[ -n "${CIUPLOAD_VERSION:-}" ]]; then
+        CIUPLOAD_REQUIREMENT="${CIUPLOAD_REQUIREMENT}==${CIUPLOAD_VERSION}"
+      fi
+      python3 -m pip install --no-cache-dir --upgrade "${CIUPLOAD_REQUIREMENT}"
+      DTK_VER="$(tr -d '.[:space:]' < "${DTK_ROOT:-/opt/dtk}/.info/rocm_version")"
+      GIT_COMMIT="$(git rev-parse --short=6 HEAD)"
+      CIUpload REPAIR \
+        --dtk_version "${DTK_VER}" \
+        --git_commit "${GIT_COMMIT}" \
+        --outputdir output \
+        -f dist/*manylinux*.whl
+  artifacts:
+    paths:
+      - dist/*.whl
+      - output/*manylinux*.whl
+      - build/bin/
+    expire_in: 7d

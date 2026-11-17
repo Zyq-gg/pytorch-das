@@ -1,0 +1,233 @@
+# PyTorch HCU GitLab CI Pipeline
+# ============================================================
+# Prerequisites:
+#   - The DTK build image is available in the internal Harbor registry.
+#   - Triton, torchvision, and flash-attn are available from the internal PyPI.
+#   - devpi_nightly_password is a CI variable available to upload jobs and must
+#     be masked.
+#   - HARBOR_SITE, PYPI_URL, and RESOURCE_SERVER_URL are configured as project
+#     CI variables rather than committed internal hosts.
+#   - DTK2604_DEPENDENCY_1 and DTK2604_DEPENDENCY_2 are protected project CI
+#     variables used by scripts/build_hcu.sh for the DTK 26.04 compatibility fix.
+#   - GitLab test runners use the `nmz` and `bw` tags.
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "2.13.0-dev"'
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "2.13.0-dev"'
+    - when: never
+
+default:
+  interruptible: true
+
+stages:
+  - quality-gate
+  - build
+  - test-basic
+  - test-full
+  - publish
+
+variables:
+  DOCKER_IMAGE: "${HARBOR_SITE}/dev/dev:rockylinux8.6-mpi5.0-gcc13.3-cmake3.29-py3.10-mkl2024.2.0.664"
+  PYTHON312_DOCKER_IMAGE: "${HARBOR_SITE}/dev/dev:rockylinux8.6-mpi5.0-gcc13.3-cmake3.29-py3.12-mkl2024.2.0.664"
+  DTK_VERSION: "2604"
+  DTK_PACKAGE_PATH: "dtk26.04/DTK-26.04-rc4-centos8-x86_64.tar.gz"
+  PIP_INDEX_URL: "${PYPI_URL}/nightly/dtk${DTK_VERSION}/+simple/"
+  BUILD_PIP_INDEX_URL: "${PIP_INDEX_URL}"
+  DEVPI_URL: "${PYPI_URL}"
+  DTK_PKG_URL: "${RESOURCE_SERVER_URL}/dtk-pkg/${DTK_PACKAGE_PATH}"
+  TORCH_VERSION: "2.13.0"
+  DTK_WHEEL_TAG: "dtk${DTK_VERSION}"
+  AICC_INSTALLER_URL: "${RESOURCE_SERVER_URL}/ai_cc/Nightly/hcu_llvm_installer.sh"
+  AICC_MAJOR_VERSION: "1.0.0"
+  # Leave empty to install the latest version from the internal index. Set a
+  # version when starting a pipeline to reproduce or roll back a known build.
+  CIUPLOAD_VERSION: ""
+  HCU_CI_INDEX_URL: "${PIP_INDEX_URL}"
+  HCU_CI_TOOL_VERSION: ""
+  GIT_SUBMODULE_STRATEGY: none
+  GIT_DEPTH: 0
+
+include:
+  - local: .gitlab/ci/templates/build.yml
+  - local: .gitlab/ci/templates/test.yml
+
+quality-gate:
+  stage: quality-gate
+  image: ${PYTHON312_DOCKER_IMAGE}
+  tags:
+    - nmz
+  allow_failure: true
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "2.13.0-dev"'
+  variables:
+    PYTHON_VERSION: "3.12"
+    GIT_STRATEGY: clone
+  before_script:
+    - |
+      python_lib="$(find /usr/local -maxdepth 3 -name "libpython${PYTHON_VERSION}.so.1.0" -print -quit 2>/dev/null)"
+      test -n "${python_lib}"
+      dirname "${python_lib}" > /etc/ld.so.conf.d/python.conf
+      ldconfig
+      PYPI_TRUSTED_HOST="${PYPI_URL#*://}"
+      export PIP_TRUSTED_HOST="${PYPI_TRUSTED_HOST%%[:/]*}"
+  script:
+    - python3 -m pip install 'hygon_quality_gate[scanners]' -i "${PYPI_URL}/nightly/dtk/+simple/" --trusted-host "${PIP_TRUSTED_HOST}"
+    - python3 -m hygon_pr_gate.install_tools
+    - git fetch origin "${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}"
+    - quality-pr-scan --base "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --head "${CI_COMMIT_SHA}"
+
+"build[dtk2604-py310]":
+  stage: build
+  extends: .build-template
+  tags:
+    - nmz
+  variables:
+    USE_ROCM: "1"
+    PYTHON_VERSION: "3.10"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "2.13.0-dev"'
+
+"build[dtk2604-py312]":
+  extends: "build[dtk2604-py310]"
+  image: ${PYTHON312_DOCKER_IMAGE}
+  variables:
+    PYTHON_VERSION: "3.12"
+
+"build[dtk2610-py312]":
+  extends: "build[dtk2604-py310]"
+  image: ${PYTHON312_DOCKER_IMAGE}
+  variables:
+    DTK_VERSION: "2610"
+    DTK_PACKAGE_PATH: "dtk26.10/DTK-26.10-CentOS8.5-x86_64.tar.gz"
+    DTK_PKG_URL: "${RESOURCE_SERVER_URL}/dtk-pkg/dtk26.10/DTK-26.10-CentOS8.5-x86_64.tar.gz"
+    DTK_ROOT: "/opt/dtk"
+    PYTHON_VERSION: "3.12"
+    PIP_INDEX_URL: "${PYPI_URL}/nightly/dtk2610/+simple/"
+    BUILD_PIP_INDEX_URL: "${PYPI_URL}/nightly/dtk2610/+simple/"
+
+"test:mr[dtk2604-py310]":
+  stage: test-basic
+  extends: .test-template
+  timeout: 12h
+  parallel:
+    matrix:
+      - RUNNER_TAG: ["nmz", "bw"]
+  variables:
+    HCU_TEST_SUITE: "mr"
+    HIP_VISIBLE_DEVICES: "0,1,2,3,4,5,6,7"
+    TEST_JOB_PYTHON_VERSION: "3.10"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+
+"test:nn[dtk2604-py310]":
+  stage: test-basic
+  extends: .test-template
+  timeout: 4h
+  parallel:
+    matrix:
+      - RUNNER_TAG: ["nmz", "bw"]
+  variables:
+    HCU_TEST_SUITE: "nn"
+    HIP_VISIBLE_DEVICES: "0"
+    TEST_JOB_PYTHON_VERSION: "3.10"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - when: never
+
+"test:full[dtk2604-py310]":
+  stage: test-full
+  extends: .test-template
+  timeout: 72h
+  parallel:
+    matrix:
+      - RUNNER_TAG: ["nmz", "bw"]
+  variables:
+    HCU_TEST_SUITE: "full"
+    HIP_VISIBLE_DEVICES: "0,1,2,3,4,5,6,7"
+    TEST_JOB_PYTHON_VERSION: "3.10"
+    RUNNER_SCRIPT_TIMEOUT: "71h30m"
+    RUNNER_AFTER_SCRIPT_TIMEOUT: "10m"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - when: never
+
+.test-dtk2610:
+  image: ${PYTHON312_DOCKER_IMAGE}
+  needs:
+    - job: "build[dtk2610-py312]"
+      artifacts: true
+  variables:
+    DTK_VERSION: "2610"
+    DTK_PACKAGE_PATH: "dtk26.10/DTK-26.10-CentOS8.5-x86_64.tar.gz"
+    DTK_PKG_URL: "${RESOURCE_SERVER_URL}/dtk-pkg/dtk26.10/DTK-26.10-CentOS8.5-x86_64.tar.gz"
+    DTK_ROOT: "/opt/dtk"
+    DTK_WHEEL_TAG: "dtk2610"
+    AICC_MAJOR_VERSION: "2.0.0"
+    TEST_JOB_PYTHON_VERSION: "3.12"
+    PIP_INDEX_URL: "${PYPI_URL}/nightly/dtk2610/+simple/"
+    HCU_CI_INDEX_URL: "${PYPI_URL}/nightly/dtk2610/+simple/"
+
+"test:mr[dtk2610-py312]":
+  extends: ["test:mr[dtk2604-py310]", ".test-dtk2610"]
+
+"test:nn[dtk2610-py312]":
+  extends: ["test:nn[dtk2604-py310]", ".test-dtk2610"]
+
+"test:full[dtk2610-py312]":
+  extends: ["test:full[dtk2604-py310]", ".test-dtk2610"]
+
+upload:hcu:
+  stage: publish
+  interruptible: false
+  image: ${DOCKER_IMAGE}
+  tags:
+    - nmz
+  needs:
+    - job: "build[dtk2604-py310]"
+      artifacts: true
+    - job: "build[dtk2604-py312]"
+      artifacts: true
+  before_script:
+    - |
+      PYPI_TRUSTED_HOST="${PYPI_URL#*://}"
+      export PIP_TRUSTED_HOST="${PYPI_TRUSTED_HOST%%[:/]*}"
+      CIUPLOAD_REQUIREMENT="CIUpload"
+      if [[ -n "${CIUPLOAD_VERSION:-}" ]]; then
+        CIUPLOAD_REQUIREMENT="${CIUPLOAD_REQUIREMENT}==${CIUPLOAD_VERSION}"
+      fi
+      python3 -m pip install --no-cache-dir --upgrade "${CIUPLOAD_REQUIREMENT}"
+  script:
+    - |
+      DEVPI_PASSWORD="${devpi_nightly_password}"
+      DTK_PACKAGE_NAME="${DTK_PACKAGE_PATH##*/}"
+      CIUpload NIGHTLY \
+        --devpi_url "${DEVPI_URL}" \
+        --password "${DEVPI_PASSWORD}" \
+        --dtk_pkg_name "${DTK_PACKAGE_NAME}" \
+        --record \
+        -f output/*manylinux*.whl
+  rules:
+    # Publish the wheels produced after changes are merged to the development branch.
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+      when: never
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == "2.13.0-dev"'
+    - when: never
+
+upload:hcu:dtk2610:
+  extends: upload:hcu
+  needs:
+    - job: "build[dtk2610-py312]"
+      artifacts: true
+  variables:
+    DTK_VERSION: "2610"
+    DTK_PACKAGE_PATH: "dtk26.10/DTK-26.10-CentOS8.5-x86_64.tar.gz"
+    PIP_INDEX_URL: "${PYPI_URL}/nightly/dtk2610/+simple/"
