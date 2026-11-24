@@ -5,6 +5,7 @@
 #include <ATen/cuda/CUDAGraphsUtils.cuh>
 #include <ATen/cuda/Exceptions.h>
 #include <ATen/cuda/MemPool.h>
+#include <ATen/detail/CUDAHooksInterface.h>
 #include <ATen/Functions.h>
 #include <c10/cuda/CUDAAllocatorConfig.h>
 #include <c10/cuda/CUDAFunctions.h>
@@ -121,11 +122,12 @@ void CUDAGraph::capture_begin(MempoolId_t pool/*={0,0}*/, cudaStreamCaptureMode 
   capture_dev_ = c10::cuda::current_device();
 
 #if defined(USE_ROCM)
-  // hipBLASLt handles are per-(device, stream) on ROCm and lazily created.
-  // Ensure the handle for the intended capture stream exists before
-  // capture begins, because hipblasLtCreate performs internal allocations
-  // that are not allowed once stream capture is active.
-  if (at::globalContext().blasPreferredBackend() == at::BlasBackend::Cublaslt) {
+  // addmm and other ops can use hipBLASLt even when rocBLAS is preferred.
+  // Prepare this thread's capture-stream handle before capture begins, and
+  // leave one ready in the shared pool for an autograd worker thread.
+  const auto& hooks = at::detail::getCUDAHooks();
+  if (at::globalContext().hasCuBLASLt() &&
+      hooks.isGPUArch(hooks.getHipblasltSupportedArchs(), capture_dev_)) {
     (void)at::cuda::getCurrentCUDABlasLtHandle();
     // The line above only covers this thread. Backward inside the capture
     // region runs its gemms from an autograd worker thread, whose first

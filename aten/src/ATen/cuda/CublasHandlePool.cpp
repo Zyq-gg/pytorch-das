@@ -4,10 +4,12 @@
 #include <iostream>
 
 #include <c10/cuda/CUDACachingAllocator.h>
+#include <c10/cuda/CUDAGraphsC10Utils.h>
 
 #include <atomic>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <regex>
 #include <shared_mutex>
 #include <string>
@@ -51,6 +53,15 @@ namespace {
 
 #if defined(USE_ROCM) && ROCM_VERSION >= 60100
 void createCublasLtHandle(cublasLtHandle_t *handle) {
+  // hipblasLtCreate allocates device memory and uses the legacy stream.
+  // Reject an unsupported capture-time creation before hipBLASLt exits the
+  // process on HIP 900, which can deadlock during thread-local teardown.
+  TORCH_CHECK(
+      c10::cuda::currentStreamCaptureStatusMayInitCtx() ==
+          c10::cuda::CaptureStatus::None,
+      "Cannot create a hipBLASLt handle while the current stream is being "
+      "captured. hipBLASLt handles are created per (thread, stream) on first "
+      "use; run a hipBLASLt op on this thread and stream before capture begins.");
   TORCH_CUDABLAS_CHECK(cublasLtCreate(handle));
 }
 
