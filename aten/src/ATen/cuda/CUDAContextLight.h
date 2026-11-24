@@ -90,6 +90,11 @@ TORCH_CUDA_CPP_API cublasHandle_t getCurrentCUDABlasHandle(bool setup = true);
 #if (!defined(USE_ROCM) && !defined(_MSC_VER)) || (defined(USE_ROCM) && ROCM_VERSION >= 60100)
 TORCH_CUDA_CPP_API cublasLtHandle_t getCurrentCUDABlasLtHandle();
 #endif
+#ifdef USE_ROCM
+// Keep a spare hipBLASLt handle ready for another thread, such as an autograd
+// worker, to reserve after graph capture has begun.
+TORCH_CUDA_CPP_API void ensureCublasLtHandlesAvailable(size_t n);
+#endif
 TORCH_CUDA_CPP_API void clearCublasWorkspaces();
 TORCH_CUDA_CPP_API void clearCublasWorkspacesForStream(cudaStream_t stream);
 struct WorkspaceMapWithMutex {

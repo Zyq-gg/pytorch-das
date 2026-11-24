@@ -488,6 +488,31 @@ cublasHandle_t getCurrentCUDABlasHandle(bool setup) {
 }
 
 #if (!defined(USE_ROCM) && !defined(_MSC_VER)) || (defined(USE_ROCM) && ROCM_VERSION >= 60100)
+#ifdef USE_ROCM
+static std::shared_ptr<CuBlasLtPoolType> getCuBlasLtPool() {
+  // Keep the pool alive while thread-local PoolWindows are destroyed.
+  static auto pool = std::shared_ptr<CuBlasLtPoolType>(
+      new CuBlasLtPoolType(), [](CuBlasLtPoolType* p) {
+        // Leak the memory.
+      });
+  return pool;
+}
+
+void ensureCublasLtHandlesAvailable(size_t n) {
+  // A backward worker can reserve a handle from this free list during capture
+  // without calling hipblasLtCreate on the capturing stream.
+  c10::DeviceIndex device = 0;
+  AT_CUDA_CHECK(c10::cuda::GetDevice(&device));
+  auto pool = getCuBlasLtPool();
+  std::lock_guard<std::mutex> guard(pool->mutex);
+  while (pool->available_handles[device].size() < n) {
+    pool->created_handles[device].emplace_back(true /*create*/);
+    pool->available_handles[device].push_back(
+        pool->created_handles[device].back().handle);
+  }
+}
+#endif
+
 cublasLtHandle_t getCurrentCUDABlasLtHandle() {
 #ifdef USE_ROCM
   c10::DeviceIndex device = 0;
@@ -499,14 +524,8 @@ cublasLtHandle_t getCurrentCUDABlasLtHandle() {
   // This thread local unique_ptrs will be destroyed when the thread terminates,
   // releasing its reserved handles back to the pool.
 
-  // Use a leaky singleton for the pool following standard practice around
-  // singletons: https://isocpp.org/wiki/faq/ctors#construct-on-first-use-v2
-  static auto pool = std::shared_ptr<CuBlasLtPoolType>(
-      new CuBlasLtPoolType(), [](CuBlasLtPoolType* p) {
-        // Leak the memory.
-      });
   thread_local std::unique_ptr<CuBlasLtPoolType::PoolWindow> myPoolWindow(
-      pool->newPoolWindow());
+      getCuBlasLtPool()->newPoolWindow());
 
   // hipblaslt cannot share a single handle across multiple streams,
   // so reserve a handle unique to each (device, stream) pair.
