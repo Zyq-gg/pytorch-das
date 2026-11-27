@@ -1,17 +1,10 @@
-# HCU build template: prepare the merge result for merge requests, install DTK,
-# then use the repository-native HCU build and manylinux scripts.
+# HCU build template: prepare the merge result for merge requests, then use the
+# DTK preinstalled in the job image to build and package wheels.
 
 .build-template:
-  image: ${DOCKER_IMAGE}
-  timeout: 2h
+  timeout: 3h
   before_script:
     - |
-      if [[ "${PYTHON_VERSION}" == "3.10" ]]; then
-        python_lib="$(find /usr/local -maxdepth 3 -name "libpython${PYTHON_VERSION}.so.1.0" -print -quit 2>/dev/null)"
-        test -n "${python_lib}"
-        dirname "${python_lib}" > /etc/ld.so.conf.d/python.conf
-        ldconfig
-      fi
       gcc --version
       g++ --version
       python3 --version
@@ -25,20 +18,19 @@
         git merge "origin/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME}" --no-edit
       fi
       export DTK_ROOT="${DTK_ROOT:-/opt/dtk}"
-      if [ ! -f "${DTK_ROOT}/env.sh" ]; then
-        echo "========== Installing DTK =========="
-        DTK_STAGE_DIR="$(mktemp -d)"
-        wget --quiet --output-document="${DTK_STAGE_DIR}/dtk.tar.gz" -- "${DTK_PKG_URL}"
-        mkdir -p "${DTK_STAGE_DIR}/extract"
-        tar -xzf "${DTK_STAGE_DIR}/dtk.tar.gz" -C "${DTK_STAGE_DIR}/extract"
-        DTK_VERSION_FILE="$(find "${DTK_STAGE_DIR}/extract" -type f -path '*/.info/rocm_version' -print -quit)"
-        test -n "${DTK_VERSION_FILE}"
-        rm -rf -- "${DTK_ROOT}"
-        mkdir -p "${DTK_ROOT}"
-        cp -a "${DTK_VERSION_FILE%/.info/rocm_version}/." "${DTK_ROOT}/"
-        rm -rf -- "${DTK_STAGE_DIR}"
-      fi
       test -f "${DTK_ROOT}/env.sh"
+      DTK_VERSION_LINE="$(head -n 1 "${DTK_ROOT}/.dtk_version")"
+      if [[ "${DTK_VERSION_LINE}" =~ ^DTK[-_]([0-9]+)\.([0-9][0-9])([._-]|$) ]]; then
+        DTK_VERSION="${BASH_REMATCH[1]}${BASH_REMATCH[2]}"
+      else
+        echo "ERROR: invalid DTK version: ${DTK_VERSION_LINE}" >&2
+        exit 1
+      fi
+      PIP_INDEX_URL="${PYPI_URL%/}/nightly/dtk${DTK_VERSION}/+simple/"
+      export PIP_INDEX_URL
+      PYPI_TRUSTED_HOST="${PIP_INDEX_URL#*://}"
+      export PIP_TRUSTED_HOST="${PYPI_TRUSTED_HOST%%[:/]*}"
+      echo "Using DTK ${DTK_VERSION} Python package index: ${PIP_INDEX_URL}"
   script:
     - bash scripts/build_hcu.sh --third-party-archive
     - MANYLINUX_OUTPUT_DIR="${CI_PROJECT_DIR}/dist" bash scripts/build_hcu_manylinux.sh
@@ -48,10 +40,9 @@
         CIUPLOAD_REQUIREMENT="${CIUPLOAD_REQUIREMENT}==${CIUPLOAD_VERSION}"
       fi
       python3 -m pip install --no-cache-dir --upgrade "${CIUPLOAD_REQUIREMENT}"
-      DTK_VER="$(tr -d '.[:space:]' < "${DTK_ROOT:-/opt/dtk}/.info/rocm_version")"
       GIT_COMMIT="$(git rev-parse --short=6 HEAD)"
       CIUpload REPAIR \
-        --dtk_version "${DTK_VER}" \
+        --dtk_version "${DTK_VERSION}" \
         --git_commit "${GIT_COMMIT}" \
         --outputdir output \
         -f dist/*manylinux*.whl

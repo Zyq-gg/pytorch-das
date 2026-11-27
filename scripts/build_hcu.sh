@@ -24,6 +24,7 @@ REPO_ROOT="$(cd -- "${SCRIPT_DIR}/.." && pwd)"
 ### 关闭 MAGMA（跳过下载，USE_MAGMA=0）：
 ###   bash scripts/build_hcu.sh --no-magma
 ### Prepare third-party sources from ZIP archives:
+###   RESOURCE_SERVER_URL=http://10.16.1.201:8000 bash scripts/build_hcu.sh --third-party-archive
 ###   THIRD_PARTY_ARCHIVE_SOURCE=/path/to/third_party.zip \
 ###   FBJNI_ARCHIVE_SOURCE=/path/to/fbjni.zip bash scripts/build_hcu.sh --third-party-archive
 ### Archive sources may also be HTTP(S) URLs.
@@ -56,8 +57,15 @@ export PYTORCH_ROOT="${PYTORCH_ROOT:-${REPO_ROOT}}"
 export DTK_ROOT="${DTK_ROOT:-/opt/dtk}"
 export RESOURCE_SERVER_URL="${RESOURCE_SERVER_URL:-}"
 export MAGMA_URL="${MAGMA_URL:-}"
-export THIRD_PARTY_ARCHIVE_SOURCE="${THIRD_PARTY_ARCHIVE_SOURCE:-}"
-export FBJNI_ARCHIVE_SOURCE="${FBJNI_ARCHIVE_SOURCE:-}"
+if [ -n "${RESOURCE_SERVER_URL}" ]; then
+    RESOURCE_SERVER_URL="${RESOURCE_SERVER_URL%/}"
+    export RESOURCE_SERVER_URL
+    export THIRD_PARTY_ARCHIVE_SOURCE="${THIRD_PARTY_ARCHIVE_SOURCE:-${RESOURCE_SERVER_URL}/thirdparty/pytorch/pytorch2.13/third_party_zhuyq_init_1116.zip}"
+    export FBJNI_ARCHIVE_SOURCE="${FBJNI_ARCHIVE_SOURCE:-${RESOURCE_SERVER_URL}/thirdparty/pytorch/pytorch2.13/fbjni.zip}"
+else
+    export THIRD_PARTY_ARCHIVE_SOURCE="${THIRD_PARTY_ARCHIVE_SOURCE:-}"
+    export FBJNI_ARCHIVE_SOURCE="${FBJNI_ARCHIVE_SOURCE:-}"
+fi
 
 if [ "${THIRD_PARTY_ARCHIVE_ENABLED}" = "1" ] &&
    { [ -z "${THIRD_PARTY_ARCHIVE_SOURCE}" ] || [ -z "${FBJNI_ARCHIVE_SOURCE}" ]; }; then
@@ -259,6 +267,8 @@ if [ -z "${MAGMA_URL}" ] && [ -n "${RESOURCE_SERVER_URL}" ]; then
         MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma-install.tar.gz" # codespell:ignore thirdparty
     elif [ "${DTK_RELEASE}" = "2610" ]; then
         MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma_v2.8.0-hip_DTK26.10/MAGMA-v2.8.0_hip.dtk26.10-16Oct2026.tar.gz" # codespell:ignore thirdparty
+    elif [ "${DTK_RELEASE}" = "2704" ]; then
+        MAGMA_URL="${RESOURCE_SERVER_URL}/thirdparty/pytorch/magma_v2.8.0-hip_DTK27.04/MAGMA-v2.8.0_hip.dtk2704-shaobo-0911-21Sep2026.tar.gz" # codespell:ignore thirdparty
     fi
     export MAGMA_URL
 fi
@@ -511,6 +521,7 @@ USE_GFLAGS=1 \
 USE_ROCM_CK_GEMM=0 \
 USE_ROCM_CK_SDPA=0 \
 USE_CUFILE=0 \
+USE_HIPFILE=0 \
 USE_NINJA=ON \
 python3 -m build --wheel --no-isolation
 
