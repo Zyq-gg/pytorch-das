@@ -254,32 +254,32 @@ __global__ void add_padding_1(
     const T* input,
     T* output,
     T padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
-    int output_sizes_1,
+    int64_t output_sizes_1,
     const int batch_size) {
   const int batch_id = blockIdx.x;
   const int grid_id = blockIdx.y;
-  const int tid = threadIdx.x + grid_id * BLOCK_DIM;
-  const int grainsize = GRID_DIM_Y * BLOCK_DIM;
-  const int* sizes_i = input_sizes + batch_id * input_dim;
-  const int batch_output_offset = batch_id * output_sizes_1;
-  for (int ii = 0; ii < (output_sizes_1 / grainsize); ii++) {
-    const int i = ii * grainsize + tid;
-    const int output_offset = batch_output_offset + i;
+  const int64_t tid = threadIdx.x + grid_id * BLOCK_DIM;
+  const int64_t grainsize = GRID_DIM_Y * BLOCK_DIM;
+  const int64_t* sizes_i = input_sizes + batch_id * input_dim;
+  const int64_t batch_output_offset = batch_id * output_sizes_1;
+  for (int64_t ii = 0; ii < (output_sizes_1 / grainsize); ii++) {
+    const int64_t i = ii * grainsize + tid;
+    const int64_t output_offset = batch_output_offset + i;
     if (batch_id < batch_size && i < sizes_i[0]) {
-      const int batch_input_offset = offsets[batch_id];
+      const int64_t batch_input_offset = offsets[batch_id];
       output[output_offset] = input[batch_input_offset + i];
     } else {
       output[output_offset] = padding_value;
     }
   }
-  const int i = (output_sizes_1 / grainsize) * grainsize + tid;
+  const int64_t i = (output_sizes_1 / grainsize) * grainsize + tid;
   if (i < output_sizes_1) {
-    const int output_offset = batch_output_offset + i;
+    const int64_t output_offset = batch_output_offset + i;
     if (batch_id < batch_size && (i < sizes_i[0])) {
-      const int batch_input_offset = offsets[batch_id];
+      const int64_t batch_input_offset = offsets[batch_id];
       output[output_offset] = input[batch_input_offset + i];
     } else {
       output[output_offset] = padding_value;
@@ -292,38 +292,38 @@ __global__ void add_padding_2(
     const T* input,
     T* output,
     T padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
-    int output_sizes_1,
-    int output_sizes_2,
+    int64_t output_sizes_1,
+    int64_t output_sizes_2,
     const int batch_size) {
   const int batch_id = blockIdx.x;
   const int grid_id = blockIdx.y;
-  const int tid = threadIdx.x + grid_id * BLOCK_DIM;
-  const int grainsize = GRID_DIM_Y * BLOCK_DIM;
-  const int* sizes_i = input_sizes + batch_id * input_dim;
-  const int output_offset = batch_id * output_sizes_1 * output_sizes_2;
-  const int output_numel = output_sizes_1 * output_sizes_2;
-  for (int ii = 0; ii < (output_numel / grainsize); ii++) {
-    const int i = ii * grainsize + tid;
-    const int i0 = i / (output_sizes_2);
-    const int i1 = i - i0 * output_sizes_2;
+  const int64_t tid = threadIdx.x + grid_id * BLOCK_DIM;
+  const int64_t grainsize = GRID_DIM_Y * BLOCK_DIM;
+  const int64_t* sizes_i = input_sizes + batch_id * input_dim;
+  const int64_t output_offset = batch_id * output_sizes_1 * output_sizes_2;
+  const int64_t output_numel = output_sizes_1 * output_sizes_2;
+  for (int64_t ii = 0; ii < (output_numel / grainsize); ii++) {
+    const int64_t i = ii * grainsize + tid;
+    const int64_t i0 = i / (output_sizes_2);
+    const int64_t i1 = i - i0 * output_sizes_2;
     if (batch_id < batch_size && i0 < sizes_i[0] && i1 < sizes_i[1]) {
-      const int offset = offsets[batch_id];
-      const int input_offset = offset + i0 * sizes_i[1] + i1;
+      const int64_t offset = offsets[batch_id];
+      const int64_t input_offset = offset + i0 * sizes_i[1] + i1;
       output[output_offset + i] = input[input_offset];
     } else {
       output[output_offset + i] = padding_value;
     }
   }
-  const int i = (output_numel / grainsize) * grainsize + tid;
+  const int64_t i = (output_numel / grainsize) * grainsize + tid;
   if (i < output_numel) {
-    const int i0 = i / (output_sizes_2);
-    const int i1 = i - i0 * output_sizes_2;
+    const int64_t i0 = i / (output_sizes_2);
+    const int64_t i1 = i - i0 * output_sizes_2;
     if (batch_id < batch_size && i0 < sizes_i[0] && i1 < sizes_i[1]) {
-      const int offset = offsets[batch_id];
-      const int input_offset = offset + i0 * sizes_i[1] + i1;
+      const int64_t offset = offsets[batch_id];
+      const int64_t input_offset = offset + i0 * sizes_i[1] + i1;
       output[output_offset + i] = input[input_offset];
     } else {
       output[output_offset + i] = padding_value;
@@ -336,45 +336,46 @@ __global__ void add_padding_3(
     const T* input,
     T* output,
     T padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
-    int output_sizes_1,
-    int output_sizes_2,
-    int output_sizes_3,
+    int64_t output_sizes_1,
+    int64_t output_sizes_2,
+    int64_t output_sizes_3,
     const int batch_size) {
   const int batch_id = blockIdx.x;
   const int grid_id = blockIdx.y;
-  const int tid = threadIdx.x + grid_id * BLOCK_DIM;
-  const int grainsize = GRID_DIM_Y * BLOCK_DIM;
-  const int* sizes_i = input_sizes + batch_id * input_dim;
-  const int output_offset =
+  const int64_t tid = threadIdx.x + grid_id * BLOCK_DIM;
+  const int64_t grainsize = GRID_DIM_Y * BLOCK_DIM;
+  const int64_t* sizes_i = input_sizes + batch_id * input_dim;
+  const int64_t output_offset =
       batch_id * output_sizes_1 * output_sizes_2 * output_sizes_3;
-  const int output_numel = output_sizes_1 * output_sizes_2 * output_sizes_3;
-  for (int ii = 0; ii < (output_numel / grainsize); ii++) {
-    const int i = ii * grainsize + tid;
-    const int i0 = i / (output_sizes_2 * output_sizes_3);
-    const int i1 = (i % (output_sizes_2 * output_sizes_3)) / output_sizes_3;
-    const int i2 = i % output_sizes_3;
+  const int64_t output_numel =
+      output_sizes_1 * output_sizes_2 * output_sizes_3;
+  for (int64_t ii = 0; ii < (output_numel / grainsize); ii++) {
+    const int64_t i = ii * grainsize + tid;
+    const int64_t i0 = i / (output_sizes_2 * output_sizes_3);
+    const int64_t i1 = (i % (output_sizes_2 * output_sizes_3)) / output_sizes_3;
+    const int64_t i2 = i % output_sizes_3;
     if (batch_id < batch_size && i0 < sizes_i[0] && i1 < sizes_i[1] &&
         i2 < sizes_i[2]) {
-      const int offset = offsets[batch_id];
-      const int input_offset =
+      const int64_t offset = offsets[batch_id];
+      const int64_t input_offset =
           offset + i0 * (sizes_i[1] * sizes_i[2]) + i1 * sizes_i[2] + i2;
       output[output_offset + i] = input[input_offset];
     } else {
       output[output_offset + i] = padding_value;
     }
   }
-  const int i = (output_numel / grainsize) * grainsize + tid;
+  const int64_t i = (output_numel / grainsize) * grainsize + tid;
   if (i < output_numel) {
-    const int i0 = i / (output_sizes_2 * output_sizes_3);
-    const int i1 = (i % (output_sizes_2 * output_sizes_3)) / output_sizes_3;
-    const int i2 = i % output_sizes_3;
+    const int64_t i0 = i / (output_sizes_2 * output_sizes_3);
+    const int64_t i1 = (i % (output_sizes_2 * output_sizes_3)) / output_sizes_3;
+    const int64_t i2 = i % output_sizes_3;
     if (batch_id < batch_size && i0 < sizes_i[0] && i1 < sizes_i[1] &&
         i2 < sizes_i[2]) {
-      const int offset = offsets[batch_id];
-      const int input_offset =
+      const int64_t offset = offsets[batch_id];
+      const int64_t input_offset =
           offset + i0 * (sizes_i[1] * sizes_i[2]) + i1 * sizes_i[2] + i2;
       output[output_offset + i] = input[input_offset];
     } else {
@@ -388,8 +389,8 @@ void add_padding_kernelLauncher(
     const T* input, // [batch_size x None]
     T* output, // [batch_size x max(input.nested_size(1)) x inner_size]
     T padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
     const std::vector<int64_t>& output_sizes,
     const int batch_size,
@@ -440,8 +441,8 @@ template void add_padding_kernelLauncher<double>(
     const double* input,
     double* output,
     double padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
     const std::vector<int64_t>& output_sizes,
     const int batch_size,
@@ -451,8 +452,8 @@ template void add_padding_kernelLauncher<float>(
     const float* input,
     float* output,
     float padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
     const std::vector<int64_t>& output_sizes,
     const int batch_size,
@@ -462,8 +463,8 @@ template void add_padding_kernelLauncher<c10::Half>(
     const c10::Half* input,
     c10::Half* output,
     c10::Half padding_value,
-    const int* offsets,
-    const int* input_sizes,
+    const int64_t* offsets,
+    const int64_t* input_sizes,
     int input_dim,
     const std::vector<int64_t>& output_sizes,
     const int batch_size,
