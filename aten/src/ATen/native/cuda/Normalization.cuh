@@ -1083,7 +1083,9 @@ batch_norm_collect_statistics_channels_last_kernel(
 #endif
     }
 
+#ifndef USE_ROCM
     __threadfence();
+#endif
     __syncthreads(); // ensuring writes to staging_ is visible to all blocks
 
     __shared__ bool is_last_block_done;
@@ -1314,7 +1316,9 @@ __global__ void batch_norm_backward_reduce_channels_last_kernel(
 #endif
     }
 
+#ifndef USE_ROCM
     __threadfence();
+#endif
     __syncthreads(); // ensuring writes to staging_ is visible to all blocks
 
     __shared__ bool is_last_block_done;
