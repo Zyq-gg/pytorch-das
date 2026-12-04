@@ -189,6 +189,62 @@ else
 fi
 echo "Detected DTK release: ${DTK_RELEASE}"
 
+### DTK 27.04 builds with AICC by default. Older releases keep using dcc.
+if [ -z "${USE_AICC+x}" ]; then
+    if [ "${DTK_RELEASE}" = "2704" ]; then
+        USE_AICC=1
+    else
+        USE_AICC=0
+    fi
+fi
+export USE_AICC
+case "${USE_AICC}" in
+    1)
+        if [ ! -x "${DTK_ROOT}/bin/aicc" ]; then
+            case "${DTK_RELEASE}" in
+                2604) AICC_MAJOR_VERSION="1.0.0" ;;
+                2610|2704) AICC_MAJOR_VERSION="2.0.0" ;;
+                *)
+                    echo "ERROR: no AICC major-version mapping for DTK ${DTK_RELEASE}" >&2
+                    exit 1
+                    ;;
+            esac
+            if [ -z "${AICC_INSTALLER_URL:-}" ]; then
+                if [ -z "${RESOURCE_SERVER_URL:-}" ]; then
+                    echo "ERROR: AICC is missing; set AICC_INSTALLER_URL or RESOURCE_SERVER_URL." >&2
+                    exit 1
+                fi
+                AICC_INSTALLER_URL="${RESOURCE_SERVER_URL%/}/ai_cc/Nightly/hcu_llvm_installer.sh"
+            fi
+            echo ">>>>>>>>>>INSTALL AICC ${AICC_MAJOR_VERSION}<<<<<<<<<<"
+            AICC_INSTALLER="$(mktemp)"
+            if ! wget --quiet --output-document="${AICC_INSTALLER}" -- "${AICC_INSTALLER_URL}"; then
+                rm -f -- "${AICC_INSTALLER}"
+                echo "ERROR: failed to download AICC installer: ${AICC_INSTALLER_URL}" >&2
+                exit 1
+            fi
+            if ! bash "${AICC_INSTALLER}" --major "${AICC_MAJOR_VERSION}" --dtk-dir "${DTK_ROOT}"; then
+                rm -f -- "${AICC_INSTALLER}"
+                echo "ERROR: AICC installer failed." >&2
+                exit 1
+            fi
+            rm -f -- "${AICC_INSTALLER}"
+            if [ ! -x "${DTK_ROOT}/bin/aicc" ]; then
+                echo "ERROR: AICC was not installed at ${DTK_ROOT}/bin/aicc." >&2
+                exit 1
+            fi
+        fi
+        echo "Using AICC compiler: ${DTK_ROOT}/bin/aicc"
+        ;;
+    0)
+        echo "USE_AICC=0: using the DTK default HIP compiler"
+        ;;
+    *)
+        echo "ERROR: USE_AICC must be 0 or 1, got: ${USE_AICC}" >&2
+        exit 1
+        ;;
+esac
+
 if [ "${DTK_RELEASE}" = "2604" ]; then
     : "${DTK2604_DEPENDENCY_1:?ERROR: DTK2604_DEPENDENCY_1 is required for DTK 26.04}"
     : "${DTK2604_DEPENDENCY_2:?ERROR: DTK2604_DEPENDENCY_2 is required for DTK 26.04}"
@@ -491,6 +547,7 @@ else
     MAGMA_OPT=OFF
 fi
 ROCM_PATH=${ROCM_PATH} \
+USE_AICC=${USE_AICC} \
 USE_AOTRITON_FA=0 \
 USE_MEM_EFF_ATTENTION=0 \
 USE_FLASH_ATTENTION=1 \
