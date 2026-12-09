@@ -558,8 +558,13 @@ def _gpu_user_annotation_events(
         name = user_annotations.get(external_id)
         if not isinstance(name, str):
             continue
-        start_us = max((span["start_ns"] - base_ns) / 1000.0 - 0.001, 0.0)
-        dur_us = max((span["end_ns"] - span["start_ns"]) / 1000.0 + 0.002, 0.0)
+        start_ns = span["start_ns"]
+        duration_ns = max(span["end_ns"] - start_ns, 0)
+        # Keep zero-duration activities visible after exporting nanoseconds as microseconds.
+        if duration_ns == 0:
+            duration_ns = 1
+        start_us = max((start_ns - base_ns) / 1000.0, 0.0)
+        dur_us = duration_ns / 1000.0
         gpu_user_events.append(
             {
                 "ph": "X",
